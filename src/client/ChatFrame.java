@@ -24,7 +24,10 @@ import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.plaf.basic.BasicTextAreaUI;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -65,6 +68,8 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
     private static final Color SYSTEM_GRAY = new Color(110, 118, 129);
     private static final Font BASE_FONT = new Font("Segoe UI", Font.PLAIN, 14);
     private static final Font META_FONT = new Font("Segoe UI", Font.PLAIN, 11);
+    private static final long TYPING_THROTTLE_MS = 2000L;
+    private static final int TYPING_HIDE_DELAY_MS = 3000;
 
     private record OutgoingOffer(String targetUser, Path file) {
     }
@@ -96,6 +101,7 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
 
     private final AtomicReference<OutgoingOffer> pendingOffer = new AtomicReference<>();
     private final Map<String, OutgoingOffer> outgoingOffers = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastTypingSentByTarget = new HashMap<>();
 
     public ChatFrame(String currentUser, ClientConnection connection) {
         super("Chat 1-1 & Truyền tệp - " + currentUser);
@@ -235,6 +241,21 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
         sendButton.addActionListener(e -> sendMessage());
         inputField.addActionListener(e -> sendMessage());
         sendFileButton.addActionListener(e -> chooseAndOfferFile());
+        inputField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                maybeSendTyping();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                maybeSendTyping();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+            }
+        });
 
         userList.addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
@@ -344,9 +365,41 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
         }
     }
 
+    private void maybeSendTyping() {
+        if (ROOM_ALL.equals(activeConversation) || activeConversation.equals(currentUser)) {
+            return;
+        }
+        if (!onlineUsers.contains(activeConversation) || inputField.getText().isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long lastSent = lastTypingSentByTarget.getOrDefault(activeConversation, 0L);
+        if (now - lastSent < TYPING_THROTTLE_MS) {
+            return;
+        }
+        lastTypingSentByTarget.put(activeConversation, now);
+        try {
+            connection.sendTyping(activeConversation);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void showTypingIndicator(String fromUser) {
+        if (fromUser == null || fromUser.isBlank() || fromUser.equals(currentUser)) {
+            return;
+        }
+        ConversationPanel panel = getOrCreateConversation(fromUser);
+        panel.showTyping(fromUser + " đang nhập...");
+    }
+
     @Override
     public void onLineReceived(String line) {
         SwingUtilities.invokeLater(() -> handleServerLine(line));
+    }
+
+    @Override
+    public void onTypingReceived(String fromUser) {
+        SwingUtilities.invokeLater(() -> showTypingIndicator(fromUser));
     }
 
     @Override
@@ -387,6 +440,10 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
         } else if (line.startsWith(Protocol.RESP_USER_LEAVE + " ")) {
             String user = line.substring(Protocol.RESP_USER_LEAVE.length() + 1).trim();
             onlineUsers.remove(user);
+            ConversationPanel panel = conversations.get(user);
+            if (panel != null) {
+                panel.hideTyping();
+            }
             userList.repaint();
             if (user.equals(activeConversation)) updateHeader(user);
             appendSystemMessage(ROOM_ALL, user + " đã rời khỏi.");
@@ -492,6 +549,9 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
 
     private void appendChatBubble(String conversation, String sender, String text, BubbleType type) {
         ConversationPanel panel = getOrCreateConversation(conversation);
+        if (type == BubbleType.OTHER) {
+            panel.hideTyping();
+        }
         panel.addMessage(sender, text, LocalTime.now().format(TIME_FMT), type);
         markUnreadIfInactive(conversation);
     }
@@ -522,6 +582,8 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
     private static class ConversationPanel extends JPanel {
         private final JPanel messagesBox = new JPanel();
         private final JScrollPane scrollPane;
+        private final JLabel typingLabel = new JLabel();
+        private Timer typingTimer;
 
         ConversationPanel() {
             super(new BorderLayout());
@@ -537,6 +599,38 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
             scrollPane.setBorder(null);
             scrollPane.getVerticalScrollBar().setUnitIncrement(16);
             add(scrollPane, BorderLayout.CENTER);
+
+            typingLabel.setFont(META_FONT.deriveFont(Font.ITALIC));
+            typingLabel.setForeground(SYSTEM_GRAY);
+            typingLabel.setBorder(new EmptyBorder(4, 14, 6, 14));
+            typingLabel.setOpaque(true);
+            typingLabel.setBackground(Color.WHITE);
+            typingLabel.setVisible(false);
+            add(typingLabel, BorderLayout.SOUTH);
+        }
+
+        void showTyping(String text) {
+            typingLabel.setText(text);
+            typingLabel.setVisible(true);
+            if (typingTimer == null) {
+                typingTimer = new Timer(TYPING_HIDE_DELAY_MS, e -> hideTyping());
+                typingTimer.setRepeats(false);
+            }
+            typingTimer.restart();
+            revalidate();
+            repaint();
+        }
+
+        void hideTyping() {
+            if (typingTimer != null && typingTimer.isRunning()) {
+                typingTimer.stop();
+            }
+            if (typingLabel.isVisible()) {
+                typingLabel.setVisible(false);
+                typingLabel.setText("");
+                revalidate();
+                repaint();
+            }
         }
 
         void addMessage(String sender, String text, String time, BubbleType type) {

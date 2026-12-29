@@ -10,6 +10,7 @@ public final class Protocol {
     public static final String CMD_USERS = "USERS";
     public static final String CMD_MSG_ALL = "MSG_ALL";
     public static final String CMD_MSG_PM = "MSG_PM";
+    public static final String CMD_TYPING = "TYPING";
     public static final String CMD_HISTORY = "HISTORY";
     public static final String CMD_FILE_OFFER = "FILE_OFFER";
     public static final String CMD_FILE_ACCEPT = "FILE_ACCEPT";
@@ -22,6 +23,7 @@ public final class Protocol {
     public static final String RESP_USERS = "USERS";
     public static final String RESP_MSG_ALL = "MSG_ALL";
     public static final String RESP_MSG_PM = "MSG_PM";
+    public static final String RESP_TYPING = "TYPING";
     public static final String RESP_HIST = "HIST";
     public static final String RESP_HIST_END = "HIST_END";
     public static final String RESP_FILE_OFFER = "FILE_OFFER";
