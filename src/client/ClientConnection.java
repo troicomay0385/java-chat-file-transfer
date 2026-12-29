@@ -15,6 +15,9 @@ public class ClientConnection {
     public interface MessageListener {
         void onLineReceived(String line);
         void onDisconnected(String reason);
+
+        default void onTypingReceived(String fromUser) {
+        }
     }
 
     private final Socket socket;
@@ -40,7 +43,14 @@ public class ClientConnection {
                 while (running && (line = in.readLine()) != null) {
                     MessageListener current = this.listener;
                     if (current != null) {
-                        current.onLineReceived(line);
+                        if (line.startsWith(Protocol.RESP_TYPING + " ")) {
+                            String from = line.substring(Protocol.RESP_TYPING.length() + 1).trim();
+                            if (!from.isEmpty()) {
+                                current.onTypingReceived(from);
+                            }
+                        } else {
+                            current.onLineReceived(line);
+                        }
                     }
                 }
                 if (running) {
@@ -67,6 +77,13 @@ public class ClientConnection {
         out.write(line);
         out.newLine();
         out.flush();
+    }
+
+    public void sendTyping(String to) throws IOException {
+        if (to == null || to.isBlank()) {
+            return;
+        }
+        sendLine(Protocol.CMD_TYPING + " " + to.trim());
     }
 
     private void notifyDisconnect(String reason) {

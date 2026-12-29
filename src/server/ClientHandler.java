@@ -132,6 +132,7 @@ public class ClientHandler implements Runnable {
             case Protocol.CMD_USERS -> sendLine(Protocol.RESP_USERS + " " + server.getOnlineUsersCsv());
             case Protocol.CMD_MSG_ALL -> handleMsgAll(rest);
             case Protocol.CMD_MSG_PM -> handleMsgPm(rest);
+            case Protocol.CMD_TYPING -> handleTyping(rest);
             case Protocol.CMD_HISTORY -> handleHistory(rest);
             case Protocol.CMD_FILE_OFFER -> handleFileOffer(rest);
             case Protocol.CMD_FILE_ACCEPT -> handleFileAccept(rest);
@@ -333,6 +334,17 @@ public class ClientHandler implements Runnable {
         target.sendLine(Protocol.RESP_MSG_PM + " " + username + " " + text);
         if (!to.equals(username)) {
             sendLine(Protocol.RESP_OK);
+        }
+    }
+
+    private void handleTyping(String rest) {
+        String to = rest.trim();
+        if (to.isEmpty() || to.contains(" ")) {
+            return;
+        }
+        ClientHandler target = server.getClient(to);
+        if (target != null && !to.equals(username)) {
+            target.sendLine(Protocol.RESP_TYPING + " " + username);
         }
     }
 
