@@ -140,6 +140,7 @@ public class ChatAppTestSuite {
             runTest("5. Sai pass, trùng user, sai cú pháp", ChatAppTestSuite::testErrorHandling);
             runTest("6. Hai cặp truyền tệp song song", () -> testParallelTransfers(tempDir));
             runTest("7. Đăng ký tài khoản (REGISTER)", () -> testRegister(usersFile));
+            runTest("8. Kiểm tra toàn vẹn SHA-256", () -> testSha256Integrity(tempDir));
         } finally {
             server.stop();
             deleteRecursively(tempDir);
@@ -545,6 +546,146 @@ public class ChatAppTestSuite {
         FileTransfer.sendFile(parts[2], Integer.parseInt(parts[3]), offerId, src, null);
         recvT.join(30_000);
         if (recvErr.get() != null) throw recvErr.get();
+    }
+
+    private static void testSha256Integrity(Path tempDir) throws Exception {
+        // (a) Truyền bình thường: cả 2 bên trả về cùng mã băm và đúng với tệp gốc.
+        Path srcA = tempDir.resolve("sha_ok.bin");
+        Path dstA = tempDir.resolve("sha_ok_recv.bin");
+        createRandomFile(srcA, 3L * 1024 * 1024 + 123, 81);
+        String expected = sha256(srcA);
+        long sizeA = Files.size(srcA);
+        ServerSocket ssA = new ServerSocket(0);
+        AtomicReference<Object> recvA = new AtomicReference<>();
+        Thread tA = new Thread(() -> {
+            try {
+                recvA.set(FileTransfer.receiveFile(ssA, "SA", sizeA, dstA, null));
+            } catch (IOException e) {
+                recvA.set(e);
+            }
+        });
+        tA.start();
+        String sentHash = FileTransfer.sendFile("127.0.0.1", ssA.getLocalPort(), "SA", srcA, null);
+        tA.join(10_000);
+        if (recvA.get() instanceof IOException e) throw e;
+        if (!expected.equals(sentHash) || !expected.equals(recvA.get())) {
+            throw new AssertionError("Mã băm trả về không khớp tệp gốc");
+        }
+        if (!expected.equals(sha256(dstA))) throw new AssertionError("Tệp nhận khác tệp gốc");
+
+        // (b) Tệp rỗng vẫn được kiểm tra.
+        Path srcE = tempDir.resolve("sha_empty.bin");
+        Path dstE = tempDir.resolve("sha_empty_recv.bin");
+        Files.write(srcE, new byte[0]);
+        ServerSocket ssE = new ServerSocket(0);
+        AtomicReference<IOException> recvErrE = new AtomicReference<>();
+        Thread tE = new Thread(() -> {
+            try {
+                FileTransfer.receiveFile(ssE, "SE", 0, dstE, null);
+            } catch (IOException e) {
+                recvErrE.set(e);
+            }
+        });
+        tE.start();
+        FileTransfer.sendFile("127.0.0.1", ssE.getLocalPort(), "SE", srcE, null);
+        tE.join(5000);
+        if (recvErrE.get() != null) throw recvErrE.get();
+        if (!Files.exists(dstE) || Files.size(dstE) != 0) throw new AssertionError("Tệp rỗng nhận sai");
+
+        // (c) Người gửi giả gửi mã băm sai: bên nhận báo lỗi toàn vẹn, xóa tệp, trả ack 2.
+        Path dstC = tempDir.resolve("sha_bad_recv.bin");
+        byte[] payload = new byte[256 * 1024];
+        new Random(82).nextBytes(payload);
+        byte[] wrongHash = MessageDigest.getInstance("SHA-256").digest(payload);
+        wrongHash[0] ^= 0x01;
+        ServerSocket ssC = new ServerSocket(0);
+        AtomicReference<IOException> recvErrC = new AtomicReference<>();
+        Thread tC = new Thread(() -> {
+            try {
+                FileTransfer.receiveFile(ssC, "SC", payload.length, dstC, null);
+            } catch (IOException e) {
+                recvErrC.set(e);
+            }
+        });
+        tC.start();
+        int ackC;
+        try (Socket s = new Socket("127.0.0.1", ssC.getLocalPort());
+             DataOutputStream dos = new DataOutputStream(s.getOutputStream());
+             DataInputStream dis = new DataInputStream(s.getInputStream())) {
+            s.setSoTimeout(5000);
+            dos.writeUTF("SC");
+            dos.writeLong(payload.length);
+            dos.write(payload);
+            dos.write(wrongHash);
+            dos.flush();
+            ackC = dis.readByte();
+        }
+        tC.join(5000);
+        if (!(recvErrC.get() instanceof FileTransfer.IntegrityException)) {
+            throw new AssertionError("Bên nhận không báo IntegrityException: " + recvErrC.get());
+        }
+        if (ackC != FileTransfer.ACK_CORRUPTED) throw new AssertionError("Ack phải là 2, nhận được " + ackC);
+        if (Files.exists(dstC)) throw new AssertionError("Tệp lỗi vẫn chưa bị xóa");
+
+        // (d) Người nhận giả trả ack 2: bên gửi phải ném IntegrityException.
+        Path srcD = tempDir.resolve("sha_ack2.bin");
+        createRandomFile(srcD, 64 * 1024, 83);
+        long sizeD = Files.size(srcD);
+        ServerSocket ssD = new ServerSocket(0);
+        Thread tD = new Thread(() -> {
+            try (ServerSocket ss = ssD;
+                 Socket sock = ss.accept();
+                 DataInputStream dis = new DataInputStream(sock.getInputStream());
+                 DataOutputStream dos = new DataOutputStream(sock.getOutputStream())) {
+                dis.readUTF();
+                dis.readLong();
+                dis.readNBytes((int) sizeD + FileTransfer.HASH_LENGTH);
+                dos.writeByte(FileTransfer.ACK_CORRUPTED);
+                dos.flush();
+            } catch (IOException ignored) {
+            }
+        });
+        tD.start();
+        IOException sendErrD = null;
+        try {
+            FileTransfer.sendFile("127.0.0.1", ssD.getLocalPort(), "SD", srcD, null);
+        } catch (IOException e) {
+            sendErrD = e;
+        }
+        tD.join(5000);
+        if (!(sendErrD instanceof FileTransfer.IntegrityException)) {
+            throw new AssertionError("Bên gửi không báo IntegrityException: " + sendErrD);
+        }
+
+        // (e) Người gửi ngắt sau khi gửi đủ dữ liệu nhưng trước khi gửi mã băm: tệp nhận bị xóa.
+        Path dstF = tempDir.resolve("sha_nohash_recv.bin");
+        ServerSocket ssF = new ServerSocket(0);
+        AtomicReference<IOException> recvErrF = new AtomicReference<>();
+        Thread tF = new Thread(() -> {
+            try {
+                FileTransfer.receiveFile(ssF, "SF", payload.length, dstF, null);
+            } catch (IOException e) {
+                recvErrF.set(e);
+            }
+        });
+        tF.start();
+        try (Socket s = new Socket("127.0.0.1", ssF.getLocalPort());
+             DataOutputStream dos = new DataOutputStream(s.getOutputStream())) {
+            dos.writeUTF("SF");
+            dos.writeLong(payload.length);
+            dos.write(payload);
+            dos.flush();
+        }
+        tF.join(5000);
+        if (tF.isAlive()) throw new AssertionError("Bên nhận bị treo khi thiếu mã băm");
+        if (recvErrF.get() == null) throw new AssertionError("Bên nhận không báo lỗi khi thiếu mã băm");
+        if (Files.exists(dstF)) throw new AssertionError("Tệp chưa xác minh vẫn tồn tại");
+
+        for (Path p : List.of(srcA, dstA, srcE, dstE, srcD)) {
+            Files.deleteIfExists(p);
+        }
+        System.out.println("RESULT|8. Kiểm tra toàn vẹn SHA-256|ĐẠT|Hash khớp tệp gốc (cả tệp rỗng); hash sai -> "
+                + "IntegrityException, ack 2, tệp bị xóa; bên gửi nhận ack 2 -> báo lỗi; thiếu hash -> xóa tệp.");
     }
 
     private static void createRandomFile(Path path, long sizeBytes, int seed) throws IOException {

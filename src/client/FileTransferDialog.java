@@ -28,8 +28,15 @@ public class FileTransferDialog extends JDialog {
     private final JButton acceptBtn = new JButton("Chấp nhận");
     private final JButton rejectBtn = new JButton("Từ chối");
 
+    /** Báo kết quả kiểm tra toàn vẹn của tệp nhận (gọi trên luồng Swing). */
+    public interface ReceiveResultListener {
+        void onIntact(String sha256Hex);
+
+        void onCorrupted(String reason);
+    }
+
     public FileTransferDialog(JFrame owner, String from, String offerId, long size, String filename,
-                              ClientConnection connection, Runnable onLogComplete) {
+                              ClientConnection connection, ReceiveResultListener onLogComplete) {
         super(owner, "Nhận tệp từ " + from, false);
         setSize(420, 200);
         setLocationRelativeTo(owner);
@@ -76,7 +83,7 @@ public class FileTransferDialog extends JDialog {
     }
 
     private void handleAccept(JFrame owner, String offerId, long size, String filename,
-                              ClientConnection connection, Runnable onLogComplete) {
+                              ClientConnection connection, ReceiveResultListener onLogComplete) {
         JFileChooser chooser = new JFileChooser();
         chooser.setSelectedFile(new File(filename));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
@@ -94,7 +101,7 @@ public class FileTransferDialog extends JDialog {
 
             Thread recvThread = new Thread(() -> {
                 try {
-                    FileTransfer.receiveFile(serverSocket, offerId, size, savePath, (done, total) -> {
+                    String sha256 = FileTransfer.receiveFile(serverSocket, offerId, size, savePath, (done, total) -> {
                         int pct = total == 0 ? 100 : (int) (done * 100 / total);
                         SwingUtilities.invokeLater(() -> {
                             progressBar.setValue(pct);
@@ -103,26 +110,25 @@ public class FileTransferDialog extends JDialog {
                     });
                     SwingUtilities.invokeLater(() -> {
                         progressBar.setValue(100);
-                        statusLabel.setText("Hoàn tất! Đã lưu: " + savePath.getFileName());
-                        rejectBtn.setText("Đóng");
-                        rejectBtn.setEnabled(true);
-                        for (var al : rejectBtn.getActionListeners()) {
-                            rejectBtn.removeActionListener(al);
-                        }
-                        rejectBtn.addActionListener(ev -> dispose());
+                        statusLabel.setText("Hoàn tất! Tệp nguyên vẹn, đã lưu: " + savePath.getFileName());
+                        showCloseButton();
                         if (onLogComplete != null) {
-                            onLogComplete.run();
+                            onLogComplete.onIntact(sha256);
+                        }
+                    });
+                } catch (FileTransfer.IntegrityException ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        statusLabel.setText("Tệp bị lỗi (SHA-256 không khớp), đã xóa tệp nhận");
+                        statusLabel.setForeground(new Color(0xC6, 0x28, 0x28));
+                        showCloseButton();
+                        if (onLogComplete != null) {
+                            onLogComplete.onCorrupted(ex.getMessage());
                         }
                     });
                 } catch (IOException ex) {
                     SwingUtilities.invokeLater(() -> {
                         statusLabel.setText("Lỗi nhận tệp: " + ex.getMessage());
-                        rejectBtn.setText("Đóng");
-                        rejectBtn.setEnabled(true);
-                        for (var al : rejectBtn.getActionListeners()) {
-                            rejectBtn.removeActionListener(al);
-                        }
-                        rejectBtn.addActionListener(ev -> dispose());
+                        showCloseButton();
                     });
                 }
             }, "SwingFileRecv-" + offerId);
@@ -135,6 +141,15 @@ public class FileTransferDialog extends JDialog {
             rejectBtn.setText("Đóng");
             rejectBtn.setEnabled(true);
         }
+    }
+
+    private void showCloseButton() {
+        rejectBtn.setText("Đóng");
+        rejectBtn.setEnabled(true);
+        for (var al : rejectBtn.getActionListeners()) {
+            rejectBtn.removeActionListener(al);
+        }
+        rejectBtn.addActionListener(ev -> dispose());
     }
 
     public static String formatSize(long bytes) {
