@@ -473,7 +473,19 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
                         + FileTransferDialog.formatSize(size) + ")");
                 FileTransferDialog dialog = new FileTransferDialog(
                         this, from, offerId, size, filename, connection,
-                        () -> appendSystemMessage(from, "Đã nhận xong tệp \"" + filename + "\""));
+                        new FileTransferDialog.ReceiveResultListener() {
+                            @Override
+                            public void onIntact(String sha256Hex) {
+                                appendSystemMessage(from, "Đã nhận xong tệp \"" + filename + "\" - Tệp nguyên vẹn"
+                                        + " (SHA-256: " + shortHash(sha256Hex) + ")");
+                            }
+
+                            @Override
+                            public void onCorrupted(String reason) {
+                                appendSystemMessage(from, "Nhận \"" + filename + "\" thất bại - Tệp bị lỗi"
+                                        + " (SHA-256 không khớp), đã xóa tệp nhận");
+                            }
+                        });
                 dialog.setVisible(true);
             }
         } else if (line.startsWith(Protocol.RESP_FILE_ACCEPT + " ")) {
@@ -509,7 +521,7 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
 
         Thread sendThread = new Thread(() -> {
             try {
-                FileTransfer.sendFile(ip, port, offerId, file, (done, total) -> {
+                String sha256 = FileTransfer.sendFile(ip, port, offerId, file, (done, total) -> {
                     int pct = total == 0 ? 100 : (int) (done * 100 / total);
                     SwingUtilities.invokeLater(() -> {
                         progressWidget.bar.setValue(pct);
@@ -521,6 +533,15 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
                     progressWidget.bar.setValue(100);
                     progressWidget.label.setText("Đã gửi xong: " + file.getFileName());
                     statusLabel.setText("Đã gửi xong " + file.getFileName());
+                    appendSystemMessage(target, "Đã gửi \"" + file.getFileName() + "\" - Tệp nguyên vẹn"
+                            + " (SHA-256: " + shortHash(sha256) + ")");
+                });
+            } catch (FileTransfer.IntegrityException ex) {
+                SwingUtilities.invokeLater(() -> {
+                    progressWidget.label.setText("Tệp bị lỗi: " + file.getFileName());
+                    statusLabel.setText("Tệp bị lỗi");
+                    appendSystemMessage(target, "Gửi \"" + file.getFileName() + "\" thất bại - Tệp bị lỗi"
+                            + " (người nhận báo SHA-256 không khớp)");
                 });
             } catch (IOException ex) {
                 SwingUtilities.invokeLater(() -> {
@@ -554,6 +575,14 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
         }
         panel.addMessage(sender, text, LocalTime.now().format(TIME_FMT), type);
         markUnreadIfInactive(conversation);
+    }
+
+    /** Rút gọn mã băm để hiển thị trong khung chat, ví dụ "3f2a9c1b…e07d". */
+    private static String shortHash(String hex) {
+        if (hex == null || hex.length() <= 16) {
+            return hex;
+        }
+        return hex.substring(0, 8) + "…" + hex.substring(hex.length() - 4);
     }
 
     private void appendSystemMessage(String conversation, String text) {
