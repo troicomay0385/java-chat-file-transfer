@@ -6,6 +6,7 @@ public final class Protocol {
 
     // Client -> Server
     public static final String CMD_LOGIN = "LOGIN";
+    public static final String CMD_REGISTER = "REGISTER";
     public static final String CMD_USERS = "USERS";
     public static final String CMD_MSG_ALL = "MSG_ALL";
     public static final String CMD_MSG_PM = "MSG_PM";
@@ -28,6 +29,11 @@ public final class Protocol {
     public static final String RESP_FILE_REJECT = "FILE_REJECT";
     public static final String RESP_USER_JOIN = "USER_JOIN";
     public static final String RESP_USER_LEAVE = "USER_LEAVE";
+
+    // Error codes
+    public static final String ERR_USER_EXISTS = "USER_EXISTS";
+    public static final String ERR_BAD_NAME = "BAD_NAME";
+    public static final String ERR_BAD_PASS = "BAD_PASS";
 
     private Protocol() {
     }

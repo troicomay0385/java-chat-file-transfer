@@ -113,6 +113,11 @@ public class ClientHandler implements Runnable {
         String cmd = parts[0];
         String rest = parts.length > 1 ? parts[1] : "";
 
+        if (Protocol.CMD_REGISTER.equals(cmd)) {
+            handleRegister(rest);
+            return;
+        }
+
         if (Protocol.CMD_LOGIN.equals(cmd)) {
             handleLogin(rest);
             return;
@@ -136,6 +141,40 @@ public class ClientHandler implements Runnable {
                 running = false;
             }
             default -> sendLine(Protocol.RESP_ERR + " 400 Lệnh không hợp lệ");
+        }
+    }
+
+    private void handleRegister(String rest) {
+        String trimmed = rest.trim();
+        if (trimmed.isEmpty()) {
+            sendLine(Protocol.RESP_ERR + " " + Protocol.ERR_BAD_NAME + " Tên đăng nhập không hợp lệ");
+            return;
+        }
+        String[] args = trimmed.split(" ");
+        if (args.length > 2) {
+            sendLine(Protocol.RESP_ERR + " " + Protocol.ERR_BAD_NAME + " Tên đăng nhập không được chứa khoảng trắng");
+            return;
+        }
+        if (args.length < 2) {
+            if (!args[0].matches("^[A-Za-z0-9_]{3,20}$")) {
+                sendLine(Protocol.RESP_ERR + " " + Protocol.ERR_BAD_NAME + " Tên đăng nhập phải 3-20 ký tự (chữ, số, _)");
+            } else {
+                sendLine(Protocol.RESP_ERR + " " + Protocol.ERR_BAD_PASS + " Mật khẩu phải có ít nhất 4 ký tự");
+            }
+            return;
+        }
+        String user = args[0];
+        String pass = args[1];
+        UserStore.RegisterResult result = server.getUserStore().register(user, pass);
+        switch (result) {
+            case OK -> {
+                System.out.println("[Server] User registered: " + user);
+                sendLine(Protocol.RESP_OK);
+            }
+            case USER_EXISTS -> sendLine(Protocol.RESP_ERR + " " + Protocol.ERR_USER_EXISTS + " Tên đăng nhập đã tồn tại");
+            case BAD_NAME -> sendLine(Protocol.RESP_ERR + " " + Protocol.ERR_BAD_NAME + " Tên đăng nhập phải 3-20 ký tự (chữ, số, _), không khoảng trắng");
+            case BAD_PASS -> sendLine(Protocol.RESP_ERR + " " + Protocol.ERR_BAD_PASS + " Mật khẩu phải có ít nhất 4 ký tự");
+            case IO_ERROR -> sendLine(Protocol.RESP_ERR + " 500 Lỗi lưu tài khoản");
         }
     }
 

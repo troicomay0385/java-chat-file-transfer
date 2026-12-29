@@ -139,6 +139,7 @@ public class ChatAppTestSuite {
             runTest("4. Nhiều client (5 online, 2 thoát)", ChatAppTestSuite::testMultiClients);
             runTest("5. Sai pass, trùng user, sai cú pháp", ChatAppTestSuite::testErrorHandling);
             runTest("6. Hai cặp truyền tệp song song", () -> testParallelTransfers(tempDir));
+            runTest("7. Đăng ký tài khoản (REGISTER)", () -> testRegister(usersFile));
         } finally {
             server.stop();
             deleteRecursively(tempDir);
@@ -445,6 +446,80 @@ public class ChatAppTestSuite {
             Files.deleteIfExists(dst1);
             Files.deleteIfExists(src2);
             Files.deleteIfExists(dst2);
+        }
+    }
+
+    private static void testRegister(Path usersFile) throws Exception {
+        // 1. Register new user -> OK, then LOGIN -> OK
+        try (TestClient c = registerAndClose("new_user_1", "pass123")) {
+            // registered
+        }
+        try (TestClient loggedIn = new TestClient("new_user_1", "pass123")) {
+            // login OK
+        }
+
+        // 2. Duplicate name (case-insensitive) -> ERR USER_EXISTS
+        String dupResp = sendRegisterRaw("NEW_USER_1", "pass123");
+        if (dupResp == null || !dupResp.startsWith("ERR " + Protocol.ERR_USER_EXISTS + " ")) {
+            throw new AssertionError("Trùng tên khác hoa thường không trả ERR USER_EXISTS: " + dupResp);
+        }
+
+        // 3. Bad name (spaces / too short) & bad pass (<4 chars)
+        String badSpace = sendRegisterRaw("bad name", "1234");
+        if (badSpace == null || !badSpace.startsWith("ERR " + Protocol.ERR_BAD_NAME + " ")) {
+            throw new AssertionError("Tên có khoảng trắng không trả ERR BAD_NAME: " + badSpace);
+        }
+        String badShort = sendRegisterRaw("ab", "1234");
+        if (badShort == null || !badShort.startsWith("ERR " + Protocol.ERR_BAD_NAME + " ")) {
+            throw new AssertionError("Tên quá ngắn không trả ERR BAD_NAME: " + badShort);
+        }
+        String badPass = sendRegisterRaw("valid_name", "123");
+        if (badPass == null || !badPass.startsWith("ERR " + Protocol.ERR_BAD_PASS + " ")) {
+            throw new AssertionError("Mật khẩu <4 ký tự không trả ERR BAD_PASS: " + badPass);
+        }
+
+        // 4. Two clients register concurrently -> users.txt has both intact
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(2);
+        AtomicReference<String> rA = new AtomicReference<>();
+        AtomicReference<String> rB = new AtomicReference<>();
+        new Thread(() -> {
+            try { startLatch.await(); rA.set(sendRegisterRaw("conc_user_a", "passA")); }
+            catch (Exception e) { rA.set("ERR " + e.getMessage()); }
+            finally { doneLatch.countDown(); }
+        }).start();
+        new Thread(() -> {
+            try { startLatch.await(); rB.set(sendRegisterRaw("conc_user_b", "passB")); }
+            catch (Exception e) { rB.set("ERR " + e.getMessage()); }
+            finally { doneLatch.countDown(); }
+        }).start();
+        startLatch.countDown();
+        if (!doneLatch.await(5, TimeUnit.SECONDS)) throw new AssertionError("Đăng ký đồng thời quá thời gian");
+        if (!Protocol.RESP_OK.equals(rA.get()) || !Protocol.RESP_OK.equals(rB.get())) {
+            throw new AssertionError("Đăng ký đồng thời thất bại: A=" + rA.get() + ", B=" + rB.get());
+        }
+        List<String> lines = Files.readAllLines(usersFile);
+        if (!lines.contains("conc_user_a:passA") || !lines.contains("conc_user_b:passB")) {
+            throw new AssertionError("users.txt thiếu hoặc hỏng dòng sau đăng ký đồng thời");
+        }
+        System.out.println("RESULT|7. Đăng ký tài khoản (REGISTER)|ĐẠT|Đăng ký mới, chặn trùng hoa thường, validate tên/pass và đồng thời đều đúng.");
+    }
+
+    private static TestClient registerAndClose(String user, String pass) throws IOException {
+        String resp = sendRegisterRaw(user, pass);
+        if (!Protocol.RESP_OK.equals(resp)) {
+            throw new AssertionError("Register failed for " + user + ": " + resp);
+        }
+        return null;
+    }
+
+    private static String sendRegisterRaw(String user, String pass) throws IOException {
+        ClientConnection conn = new ClientConnection("127.0.0.1", TEST_PORT);
+        try {
+            conn.sendLine(Protocol.CMD_REGISTER + " " + user + " " + pass);
+            return conn.readLineSync();
+        } finally {
+            conn.close();
         }
     }
 
