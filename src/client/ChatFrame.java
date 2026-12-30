@@ -67,7 +67,9 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
     private static final Color UNREAD_RED = new Color(0xDC, 0x35, 0x45);
     private static final Color SYSTEM_GRAY = new Color(110, 118, 129);
     private static final Font BASE_FONT = new Font("Segoe UI", Font.PLAIN, 14);
+    private static final Font CHAT_FONT = EmojiPicker.createChatFont(14);
     private static final Font META_FONT = new Font("Segoe UI", Font.PLAIN, 11);
+    private static final Font CHAT_META_FONT = EmojiPicker.createChatFont(11);
     private static final long TYPING_THROTTLE_MS = 2000L;
     private static final int TYPING_HIDE_DELAY_MS = 3000;
 
@@ -95,6 +97,7 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
     private final JLabel chatHeaderLabel = new JLabel(ROOM_ALL);
     private final JLabel chatHeaderStatus = new JLabel("Phòng trò chuyện chung");
     private final JTextField inputField = new JTextField();
+    private final JButton emojiButton = EmojiPicker.createToggleButton(inputField);
     private final JButton sendButton = new JButton("Gửi");
     private final JButton sendFileButton = new JButton("Gửi tệp...");
     private final JLabel statusLabel = new JLabel("Đã kết nối (" + ROOM_ALL + ")");
@@ -175,7 +178,7 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
         centerContainer.add(headerPanel, BorderLayout.NORTH);
         centerContainer.add(chatCardsPanel, BorderLayout.CENTER);
 
-        inputField.setFont(BASE_FONT);
+        inputField.setFont(CHAT_FONT);
         inputField.setOpaque(false);
         inputField.setBorder(new EmptyBorder(6, 12, 6, 12));
         JPanel inputWrap = new JPanel(new BorderLayout()) {
@@ -210,6 +213,7 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
         inputPanel.setOpaque(false);
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         btnPanel.setOpaque(false);
+        btnPanel.add(emojiButton);
         btnPanel.add(sendButton);
         btnPanel.add(sendFileButton);
         inputPanel.add(inputWrap, BorderLayout.CENTER);
@@ -406,6 +410,7 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
     public void onDisconnected(String reason) {
         SwingUtilities.invokeLater(() -> {
             statusLabel.setText("Mất kết nối: " + reason);
+            emojiButton.setEnabled(false);
             sendButton.setEnabled(false);
             sendFileButton.setEnabled(false);
             appendSystemMessage(activeConversation, "Đã mất kết nối tới máy chủ (" + reason + ")");
@@ -665,7 +670,7 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
         void addMessage(String sender, String text, String time, BubbleType type) {
             if (type == BubbleType.SYSTEM) {
                 JLabel sysLabel = new JLabel(text + " (" + time + ")", SwingConstants.CENTER);
-                sysLabel.setFont(META_FONT);
+                sysLabel.setFont(CHAT_META_FONT);
                 sysLabel.setForeground(SYSTEM_GRAY);
                 JPanel row = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 4));
                 row.setOpaque(false);
@@ -687,7 +692,7 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
                 bubbleText.setEditable(false);
                 bubbleText.setLineWrap(true);
                 bubbleText.setWrapStyleWord(true);
-                bubbleText.setFont(BASE_FONT);
+                bubbleText.setFont(CHAT_FONT);
                 bubbleText.setOpaque(false);
                 bubbleText.setBackground(new Color(0, 0, 0, 0));
                 bubbleText.setBorder(null);
@@ -695,7 +700,7 @@ public class ChatFrame extends JFrame implements ClientConnection.MessageListene
 
                 int vpWidth = scrollPane.getViewport().getWidth();
                 int maxW = vpWidth > 0 ? Math.max(180, (int) (vpWidth * 0.60)) : 340;
-                FontMetrics fm = bubbleText.getFontMetrics(BASE_FONT);
+                FontMetrics fm = bubbleText.getFontMetrics(CHAT_FONT);
                 int singleW = fm.stringWidth(text) + 4;
                 if (!text.contains("\n") && singleW <= maxW) {
                     bubbleText.setPreferredSize(new Dimension(Math.max(20, singleW), fm.getHeight() + 2));
